@@ -250,9 +250,12 @@ async function start() {
   $('explode').onclick = () => { wake(); explode(!apartNow()); chips(); };
   $('amount').oninput = e => { wake(); jobs.delete('explode'); hush(); if (st.speed) brake(true); st.fe = lerp(F_IN, F_OUT, e.target.value / 1000); if (amount() < .5) select(null); touch(); buttons(); chips(); };
   $('amount').onchange = () => { if (!st.sel) flyTo(framing(amount() > .35), 1.4); };
-  document.querySelectorAll('[data-look]').forEach(b => { b.onclick = () => { wake(); setLook(b.dataset.look); }; });
+  document.querySelectorAll('[data-look]').forEach(b => { b.onclick = () => { wake(); setLook(b.dataset.look); hint(b.dataset.look); }; });
   $('names').onclick = () => { st.names = !st.names; $('names').setAttribute('aria-pressed', st.names); chips(); touch(); };
-  $('lines').onclick = () => { st.lines = !st.lines; $('lines').setAttribute('aria-pressed', st.lines); const a = shared.uLines.value, b = +st.lines; job('lines', calm ? .01 : .35, x => { shared.uLines.value = lerp(a, b, x); }); };
+  let tried = false;                                    // the border of Lines glows three times, until the button has been used once
+  function hint(look) { const b = $('lines'); b.classList.remove('hint-clay', 'hint-color'); if (tried || look === 'wire') return; void b.offsetWidth; b.classList.add('hint-' + look); }
+  $('lines').addEventListener('animationend', () => $('lines').classList.remove('hint-clay', 'hint-color'));
+  $('lines').onclick = () => { tried = true; hint(); st.lines = !st.lines; $('lines').setAttribute('aria-pressed', st.lines); const a = shared.uLines.value, b = +st.lines; job('lines', calm ? .01 : .35, x => { shared.uLines.value = lerp(a, b, x); }); };
   $('drive').onclick = () => { wake(); controls.autoRotate = false; drive(); };
   $('sound').onclick = () => { wake(); snd.on = !snd.on; $('sound').setAttribute('aria-pressed', snd.on); snd.gain?.gain.setTargetAtTime(snd.on ? 1 : 0, snd.ctx.currentTime, .03); };
   $('partClose').onclick = () => select(null);
@@ -367,7 +370,7 @@ async function start() {
   $('bar').hidden = false; buttons(); resize(); { const f = framing(false); camera.position.copy(f.p); controls.target.copy(f.c); lift = liftTo; controls.update(); } controls.autoRotate = !calm && !weak;
   $('loadText').textContent = 'Preparing the materials';
   { camera.aspect = W / H; camera.updateProjectionMatrix(); pose(0); renderer.setRenderTarget(full.s); const t0 = performance.now(); await renderer.compileAsync(scene, camera).catch(() => {}); renderer.setRenderTarget(null); window.wheelPrepared = performance.now() - t0; }
-  $('load').remove(); snd.file = bytes('sound.mp3'); snd.file.catch(() => { snd.file = null; }); last = performance.now();
+  $('load').remove(); setTimeout(() => { if (st.look === 'color') hint('color'); }, 1200); snd.file = bytes('sound.mp3'); snd.file.catch(() => { snd.file = null; }); last = performance.now();
   
   window.wheel = { set first(v) { first = v; }, st, explode, setLook, select, drive, tick, controls, camera, units, renderer, setK: k => { K = limit = k; }, tune, get K() { return K; }, get q() { return { K, lean, scale: +scale.toFixed(3), rt: rt === low ? 'low' : 'full', size: [rt.s.width, rt.s.height], canvas: [canvas.width, canvas.height], idle, count, stuck, auto: controls.autoRotate }; }, get count() { return count; } };
   if (!window.__manual) requestAnimationFrame(step);
