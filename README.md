@@ -6,7 +6,7 @@ Open it: https://ssdpark.github.io/wheel_sd/
 
 - Drag to turn, scroll or pinch to zoom
 - Take it apart with the button or the slider, tap a part for its name
-- Switch between clay, color and wireframe
+- Switch between clay, color and wireframe, or lay thin mesh lines over clay and color
 - Spin the wheel and brake it until the disc glows
 - Press F to see how fast your computer draws it
 

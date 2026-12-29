@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { shared, makeMaterial } from './shading.js';
+import { shared } from './shading.js';
+import { makeFloor } from './floor.js';
 import { unpack, unpackLight, build } from './model.js';
 
 const $ = id => document.getElementById(id), clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), lerp = (a, b, t) => a + (b - a) * t;
@@ -85,9 +86,7 @@ async function start() {
     }
     return o;
   });
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), makeMaterial('Studio_DarkFloor', { uAsm: { value: 1 }, uLit: { value: 1 }, uAxO: { value: new THREE.Vector3() }, uAxD: { value: new THREE.Vector3(0, 0, 1) } }, spreads));
-  for (const [k, w] of [['aAO', 2], ['aGroove', 1], ['aUV', 2]]) floor.geometry.setAttribute(k, new THREE.BufferAttribute(new Float32Array(4 * w).fill(1), w));
-  floor.receiveShadow = true; scene.add(floor);
+  const ground = makeFloor(renderer, scene, model, new THREE.Vector3(...js.origin), new THREE.Vector3(...js.axis), phone || weak ? 280 : 440);
 
   // ---------------------------------------------------------------- picture: many jittered passes are averaged, then Blender's AgX look is applied
   const rgba = new Uint8Array(48 ** 3 * 4); for (let i = 0; i < 48 ** 3; i++) { rgba.set(lut.subarray(i * 3, i * 3 + 3), i * 4); rgba[i * 4 + 3] = 255; }
@@ -117,7 +116,7 @@ async function start() {
   const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
   // ---------------------------------------------------------------- state
-  const F_IN = 337, F_OUT = 553, st = { fe: F_IN, drive: 0, speed: 0, heat: 0, look: 'color', names: true, sel: null };
+  const F_IN = 337, F_OUT = 553, st = { fe: F_IN, drive: 0, speed: 0, heat: 0, look: 'color', names: true, lines: false, sel: null };
   const fr = { x: 15, y: -15, z: -15 }; let count = 0, dirty = true; const touch = () => { dirty = true; };
   const jobs = new Map(), job = (k, secs, fn, end) => jobs.set(k, { t: 0, secs, fn, end });
   const amount = () => (st.fe - F_IN) / (F_OUT - F_IN);
@@ -128,6 +127,7 @@ async function start() {
   const WATCH = { tire: 'EXP_PS4S_Tire_v01_MOVE', wheel: 'EXP_ARC8_Wheel_v01_MOVE', bell: 'EXP_AP330_Bell_v01_MOVE', cal: 'EXP_CP9200_Caliper_v01_MOVE' };
   for (const n of Object.values(WATCH)) model.byName[n].userData.r0 = [...model.byName[n].userData.loc];
 
+  const spread = F => clamp((F - F_IN) / 200) * (F < 760 ? 1 : 1 - clamp((F - 973) / 170));
   function pose(back) {                                 // back = seconds before now, for motion blur
     const F = st.fe;
     for (const t of model.tracks) {
@@ -139,18 +139,19 @@ async function start() {
     for (const u of Object.values(units)) u.u.uAsm.value = 1 - (/PS4S/.test(u.key) ? Math.max(a.tire - a.wheel * .2, 0) : /ARC8/.test(u.key) ? a.wheel : /CP9200|CP3215/.test(u.key) ? a.cal : a.bell);
     shared.uFront.value.set(fr.x, fr.y, fr.z);
     const q = shared.uFront.value; shared.uSweep.value = [q.x, q.y, q.z].some(v => Math.abs(v) < 10) ? 1 : 0;
-    const wire = q.y > -10 && q.z < 10; for (const l of model.lineObjs) l.visible = wire;
+    const wire = q.y > -10 && q.z < 10, over = shared.uLines.value > 0; for (const l of model.lineObjs) l.visible = wire || over;
     shared.uHeat.value = st.heat;
-    const wide = clamp((F - F_IN) / 200) * (F < 760 ? 1 : 1 - clamp((F - 973) / 170));
+    const wide = spread(F);
     for (const l of lights) if (l.s) { l.s.target.position.set(...js.origin).addScaledVector(axis, lerp(.02, .42, wide)); l.s.target.updateMatrixWorld(); }
     for (const l of lights) l.r.intensity = at(ENERGY, NL, F, l.i) / (Math.PI * l.area);
     return F;
   }
+  let lift = 0, liftTo = 0;                             // the picture is moved up by this much to clear the buttons; the wheel stays the centre of every turn
   const VF16 = 2 * Math.atan(18 / 60 * 9 / 16);
 
   // ---------------------------------------------------------------- free camera
   const controls = new OrbitControls(camera, canvas);
-  Object.assign(controls, { enableDamping: true, dampingFactor: .07, enablePan: false, minDistance: .35, maxDistance: 14, maxPolarAngle: Math.PI / 2 - .012, rotateSpeed: .7, zoomSpeed: .8, autoRotateSpeed: -.55 });
+  Object.assign(controls, { enableDamping: true, dampingFactor: .07, enablePan: false, minDistance: .35, maxDistance: 9, maxPolarAngle: Math.PI / 2 - .012, rotateSpeed: .7, zoomSpeed: .8, autoRotateSpeed: -.55 });
   controls.addEventListener('change', touch);
   const axis = new THREE.Vector3(...js.axis), side = new THREE.Vector3().crossVectors(axis, new THREE.Vector3(0, 0, 1)).normalize();
   const dir = (az, el) => { const a = az * Math.PI / 180, e = el * Math.PI / 180; return axis.clone().multiplyScalar(Math.cos(a)).addScaledVector(side, -Math.sin(a)).multiplyScalar(Math.cos(e)).add(new THREE.Vector3(0, 0, Math.sin(e))).normalize(); };
@@ -159,7 +160,7 @@ async function start() {
     const d = apart ? dir(tall ? -36 : -62, tall ? 24 : 12) : dir(-29, 8), tv = Math.tan(VF16 / 2), th = tv * asp, r = .33;
     const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 0, 1), d).normalize(), halfX = apart ? Math.abs(axis.dot(right)) * (tall ? .74 : .62) + r * .75 : r * 1.05, halfY = apart && tall ? .5 : r * 1.12;
     const low = ($('bar').offsetHeight || 60) + 30 + (tall && apart ? 56 : 0), high = 58, room = Math.max(.35, (H - low - high) / H);
-    const dist = Math.max(halfX / th / .92, halfY / tv / (room * .98)); c.z -= dist * tv * (low - high) / H;
+    const dist = Math.max(halfX / th / (tall && !apart ? .97 : .92), halfY / tv / (room * .98)); liftTo = (low - high) / H + (apart && !tall ? .045 : 0);
     return { c, p: c.clone().addScaledVector(d, dist) };
   }
   let fly = null;
@@ -169,8 +170,10 @@ async function start() {
   }
   const toY = v => v.set(v.x, v.z, -v.y), toZ = v => v.set(v.x, -v.z, v.y);
   function flight(dt) {
+    if (Math.abs(lift - liftTo) > 1e-4) { lift = Math.abs(lift - liftTo) < .002 ? liftTo : lerp(lift, liftTo, 1 - Math.exp(-dt * 5)); touch(); }
     if (!fly) return; fly.t = Math.min(1, fly.t + dt / (calm ? .01 : fly.secs)); const k = fly.t * fly.t * fly.t * (fly.t * (6 * fly.t - 15) + 10), { s0, s1 } = fly;
-    controls.target.lerpVectors(fly.c0, fly.c1, k); const s = new THREE.Spherical(Math.exp(lerp(Math.log(s0.radius), Math.log(s1.radius), k)), lerp(s0.phi, s1.phi, k), s0.theta + fly.dth * k);
+    const s = fly.free ? new THREE.Spherical().setFromVector3(toY(camera.position.clone().sub(controls.target))) : new THREE.Spherical(1, lerp(s0.phi, s1.phi, k), s0.theta + fly.dth * k);   // free = the person turns the wheel meanwhile: keep their angle, still arrive at the right distance
+    s.radius = Math.exp(lerp(Math.log(s0.radius), Math.log(s1.radius), k)); controls.target.lerpVectors(fly.c0, fly.c1, k);
     camera.position.copy(controls.target).add(toZ(new THREE.Vector3().setFromSpherical(s))); camera.lookAt(controls.target); touch(); if (fly.t >= 1) fly = null;
   }
 
@@ -249,13 +252,14 @@ async function start() {
   $('amount').onchange = () => { if (!st.sel) flyTo(framing(amount() > .35), 1.4); };
   document.querySelectorAll('[data-look]').forEach(b => { b.onclick = () => { wake(); setLook(b.dataset.look); }; });
   $('names').onclick = () => { st.names = !st.names; $('names').setAttribute('aria-pressed', st.names); chips(); touch(); };
+  $('lines').onclick = () => { st.lines = !st.lines; $('lines').setAttribute('aria-pressed', st.lines); const a = shared.uLines.value, b = +st.lines; job('lines', calm ? .01 : .35, x => { shared.uLines.value = lerp(a, b, x); }); };
   $('drive').onclick = () => { wake(); controls.autoRotate = false; drive(); };
   $('sound').onclick = () => { wake(); snd.on = !snd.on; $('sound').setAttribute('aria-pressed', snd.on); snd.gain?.gain.setTargetAtTime(snd.on ? 1 : 0, snd.ctx.currentTime, .03); };
   $('partClose').onclick = () => select(null);
   addEventListener('keydown', e => { if (e.target.closest?.('input,button') && e.code === 'Space') return; if (e.code === 'Escape') select(null); if (e.code === 'Space') { e.preventDefault(); wake(); explode(!apartNow()); } if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey) { info = info ? null : document.body.appendChild(Object.assign(document.createElement('pre'), { id: 'info' })); document.querySelectorAll('#info').forEach(x => x === info || x.remove()); tell(); } });
 
   const ray = new THREE.Raycaster(); let down = null;
-  canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY, e.timeStamp]; controls.autoRotate = false; fly = null; });
+  canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY, e.timeStamp]; controls.autoRotate = false; if (fly && e.isPrimary) fly.free = true; else fly = null; });
   canvas.addEventListener('wheel', () => { controls.autoRotate = false; fly = null; }, { passive: true });
   canvas.addEventListener('pointerup', e => {
     if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6 || e.timeStamp - down[2] > 600) return;
@@ -294,13 +298,14 @@ async function start() {
     shared.uPass.value = i % 64; shared.uSoft.value = stable ? 1 : 0; const j = halton(n, 2) - .5, k = halton(n, 3) - .5, w = rt.s.width, h = rt.s.height, simple = lean && !still; shared.uLean.value = simple ? 1 : 0;
     const F = pose(blur);
     camera.fov = VF16 * 180 / Math.PI; camera.aspect = W / H; camera.clearViewOffset(); camera.updateProjectionMatrix();
-    const e = camera.projectionMatrix.elements; e[8] += 2 * j / w; e[9] += 2 * k / h; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert(); camera.updateMatrixWorld();
+    const e = camera.projectionMatrix.elements; e[8] += 2 * j / w; e[9] += 2 * k / h - lift; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert(); camera.updateMatrixWorld(); ground.size(w, h);
     const casts = lights.filter(l => l.s), all = casts.length, now = F + st.drive * 1e3; if (now !== posed) { posed = now; owed = all; }
     const upd = stable ? (still || !centred ? all : Math.min(owed, simple ? 2 : 3)) : still ? 3 : Math.min(all, 2); centred = stable; owed = Math.max(0, owed - upd);
     if (!still && !stable && !i) turnL = 0;             // few passes: shadows from the light's centre; many passes: the same spread of positions each time
     for (let q = 0; q < upd; q++) { const m = still ? sub * 7 + q : turnL + 1, l = casts[turnL++ % all], z = stable ? 0 : still ? .96 : .96 * clamp((K - 4) / 5); l.s.position.copy(l.home).addScaledVector(l.x, (halton(m, 2) - .5) * z).addScaledVector(l.y, (halton(m, 3) - .5) * z); l.s.shadow.needsUpdate = true; }
     renderer.shadowMap.needsUpdate = upd > 0; renderer.setRenderTarget(rt.s);
     if (simple !== lite) { lite = simple; for (const m of model.solids) m.userData.light(lite); }
+    if (!i) { const l = e[8]; e[8] = 0; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert(); const q = shared.uFront.value; ground.update(camera, F, spread(F), q.y > -10 && q.z < 10, lite); e[8] = l; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert(); renderer.setRenderTarget(rt.s); }
     if (first) {                                         // depth only, so that every dot is lit once instead of once per layer
       const shown = model.lineObjs[0].visible; if (shown) for (const l of model.lineObjs) l.visible = false;
       scene.overrideMaterial = depthOnly; renderer.render(scene, camera); scene.overrideMaterial = null; renderer.autoClear = false;
@@ -346,7 +351,7 @@ async function start() {
       for (const [k, j] of [...jobs]) { j.t += dt / j.secs; j.fn(clamp(j.t)); if (j.t >= 1 && jobs.get(k) === j) { jobs.delete(k); j.end?.(); buttons(); } }
       if (st.speed && !jobs.has('brake')) { st.drive += st.speed * dt; moving = true; }
       if (idle && amount() > .98 && !calm && !jobs.has('explode')) { st.drive += .0156 * idle * dt; moving = true; }
-      flight(dt); controls.enableDamping = !lean; controls.dampingFactor = 1 - Math.pow(.93, dt * 60); if (!fly) controls.update(dt); if (dirty) { moving = true; dirty = false; }
+      flight(dt); controls.enableDamping = !lean; controls.dampingFactor = 1 - Math.pow(.93, dt * 60); if (!fly || fly.free) controls.update(dt); if (dirty) { moving = true; dirty = false; }
       $('amount').value = amount() * 1000; paint_($('amount'), amount());
     if (snd.rush) { const s = st.speed / 6; snd.rush.g.gain.setTargetAtTime(s * .05, snd.ctx.currentTime, .05); snd.rush.f.frequency.setTargetAtTime(120 + 520 * s, snd.ctx.currentTime, .05); }
     if (moving) { render(dt, true); still_ = 0; run++; }
@@ -359,7 +364,7 @@ async function start() {
   }
   addEventListener('resize', () => { resize(); tags.forEach(t => { t.w = 0; t.lane = -1; }); chips(); if (!st.sel) flyTo(framing(apartNow()), .01); });
   document.addEventListener('visibilitychange', () => { times = []; run = 0; });
-  $('bar').hidden = false; buttons(); resize(); { const f = framing(false); camera.position.copy(f.p); controls.target.copy(f.c); controls.update(); } controls.autoRotate = !calm && !weak;
+  $('bar').hidden = false; buttons(); resize(); { const f = framing(false); camera.position.copy(f.p); controls.target.copy(f.c); lift = liftTo; controls.update(); } controls.autoRotate = !calm && !weak;
   $('loadText').textContent = 'Preparing the materials';
   { camera.aspect = W / H; camera.updateProjectionMatrix(); pose(0); renderer.setRenderTarget(full.s); const t0 = performance.now(); await renderer.compileAsync(scene, camera).catch(() => {}); renderer.setRenderTarget(null); window.wheelPrepared = performance.now() - t0; }
   $('load').remove(); snd.file = bytes('sound.mp3'); snd.file.catch(() => { snd.file = null; }); last = performance.now();

@@ -9,6 +9,7 @@ export const shared = {
   uAmb: { value: 1 },
   uLean: { value: 0 },                             // 1 while moving on a slow computer: fewer shadow samples
   uSoft: { value: 0 },                             // 1 = highlights are squeezed before edges are smoothed (and stretched back after), so bright edges have no steps
+  uLines: { value: 0 },                            // thin lines over the Color and Clay looks, 0 to 1
   uPass: { value: 0 },                             // changes the shadow blur pattern from pass to pass
   wearMap: { value: null }, dirtMap: { value: null }, heightMap: { value: null }, paintMap: { value: null },
 };
@@ -50,7 +51,6 @@ export const TABLE = {
   PS4S_Rubber_v02: { c: [.0068, .0067, .0067], m: 0, r: .4, tire: 1 },
   PS4S_RubberLetter_v02: { c: [.015, .0149, .0149], m: 0, r: .4, tire: 2 },
   PS4S_Velvet_v02: { c: [.0016, .0016, .0017], m: 0, r: .7, tire: 3, spec: .5 },
-  Studio_DarkFloor: { c: [.002, .002, .002], m: 0, r: .45, floor: 1 },
 };
 
 const NOISE = /* glsl */`
@@ -150,22 +150,22 @@ const LIGHTS = src.slice(0, src.indexOf(SPOT)) + src.slice(src.indexOf(SUN), src
   }
 ` + src.slice(src.indexOf(AFTER));
 
-// Blur pattern differs per pass, so averaged passes give smooth area shadows. The floor gets a wider blur.
-const SHADOWS = (wide, n) => THREE.ShaderChunk.shadowmap_pars_fragment.replaceAll('interleavedGradientNoise( gl_FragCoord.xy )', 'interleavedGradientNoise( gl_FragCoord.xy + uPass * 5.588 )').replaceAll('vec2 radius = shadowRadius * texelSize;', `vec2 radius = shadowRadius * texelSize * ${wide.toFixed(1)};`)
-  .replace(/shadow = \(\s*texture\( shadowMap, vec3\( shadowCoord\.xy \+ vogelDiskSample\( 0, 5, phi \)[\s\S]*?\) \* 0\.2;/, `shadow = 0.; int taps = uLean > .5 ? ${n > 6 ? 10 : 3} : ${n}; for ( int k = 0; k < taps; k ++ ) shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( k, taps, phi ) * radius, shadowCoord.z ) ); shadow /= float( taps );`);
+// Blur pattern differs per pass, so averaged passes give smooth area shadows.
+const SHADOWS = THREE.ShaderChunk.shadowmap_pars_fragment.replaceAll('interleavedGradientNoise( gl_FragCoord.xy )', 'interleavedGradientNoise( gl_FragCoord.xy + uPass * 5.588 )').replaceAll('vec2 radius = shadowRadius * texelSize;', 'vec2 radius = shadowRadius * texelSize * 1.5;')
+  .replace(/shadow = \(\s*texture\( shadowMap, vec3\( shadowCoord\.xy \+ vogelDiskSample\( 0, 5, phi \)[\s\S]*?\) \* 0\.2;/, `shadow = 0.; int taps = uLean > .5 ? 3 : 4; for ( int k = 0; k < taps; k ++ ) shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( k, taps, phi ) * radius, shadowCoord.z ) ); shadow /= float( taps );`);
 
 const v3 = a => `vec3(${a.map(x => x.toFixed(5)).join(',')})`;
 
 export function makeMaterial(name, body, spreads) {
-  const d = TABLE[name], opts = { color: 0xffffff, metalness: d.m, roughness: d.r, side: d.floor ? THREE.FrontSide : THREE.DoubleSide };
+  const d = TABLE[name], opts = { color: 0xffffff, metalness: d.m, roughness: d.r, side: THREE.DoubleSide };
   if (d.coat) Object.assign(opts, { clearcoat: d.coat, clearcoatRoughness: d.cr });
   const mat = new THREE.MeshPhysicalMaterial(opts);
   mat.color.setRGB(...d.c);
   if (d.spec) mat.specularIntensity = d.spec;
-  if (!d.floor) Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   const own = { uW: { value: new THREE.Vector4(...(d.w ? [d.w[0], d.w[1], d.w[2], d.m > 0 ? 1 : 0] : [0, 0, 0, 0])) }, uTint: { value: new THREE.Vector3(...(d.w?.[3] ?? T0)) }, uBright: { value: new THREE.Vector3(...(d.w?.[4] ?? B0)) },
     uGrain: { value: d.grain ?? 0 }, uThread: { value: new THREE.Vector2(...(d.thread ?? [0, 0])) }, uAniso: { value: d.aniso ?? 0 }, uTire: { value: d.tire ?? 0 }, uDisc: { value: d.disc ?? 0 } };
-  const family = d.floor ? 'floor' : d.tire ? 'tire' : (d.w ? 'worn' : 'plain') + (d.coat ? '-coat' : '') + (d.aniso ? '-brushed' : '');
+  const family = d.tire ? 'tire' : (d.w ? 'worn' : 'plain') + (d.coat ? '-coat' : '') + (d.aniso ? '-brushed' : '');
   mat.customProgramCacheKey = () => family; mat.name = family;
   mat.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, shared, body, own, { rectSpread: { value: spreads } });
@@ -193,7 +193,7 @@ export function makeMaterial(name, body, spreads) {
         vec3 ambient(vec3 dir){float up=dot(dir,vec3(0.,0.,1.));return mix(vec3(.024),vec3(.050),smoothstep(-1.,1.,up))*uAmb;}
         vec3 bumped(vec3 n,float h){vec3 a=dFdx(-vViewPosition),b=dFdy(-vViewPosition),r1=cross(b,n),r2=cross(n,a);float det=dot(a,r1);
           if(abs(det)<1e-14)return n;vec3 g=sign(det)*(dFdx(h)*r1+dFdy(h)*r2);return normalize(abs(det)*n-g);}`)
-      .replace('#include <shadowmap_pars_fragment>', 'uniform float uPass, uLean, uSoft;\n' + SHADOWS(d.floor ? 9 : 1.5, d.floor ? 16 : 4))
+      .replace('#include <shadowmap_pars_fragment>', 'uniform float uPass, uLean, uSoft;\n' + SHADOWS)
       .replace('#include <color_fragment>', `#include <color_fragment>
         triW = pow( abs( normalize( vObjN ) ), vec3( 4. ) ); triW /= triW.x + triW.y + triW.z;
         float ao = mix( vAO.x, vAO.y, uAsm ), rAdd = 0., cAdd = 0., mMul = 1., bumpH = 0.; ao = ao * ao;
@@ -201,7 +201,7 @@ export function makeMaterial(name, body, spreads) {
         ${body_(d)}`)
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor = clamp( roughness + rAdd, .06, 1. );
         roughnessFactor = mix( mix( roughnessFactor, .62, look.x ), 1., look.y );
-        ${d.floor ? '' : 'diffuseColor.rgb = mix( mix( diffuseColor.rgb, vec3( .19, .187, .182 ), look.x ), vec3( .03 ), look.y );'}`)
+        diffuseColor.rgb = mix( mix( diffuseColor.rgb, vec3( .19, .187, .182 ), look.x ), vec3( .03 ), look.y );`)
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * mMul * ( 1. - look.x ) * ( 1. - look.y );')
       .replace('#include <normal_fragment_maps>', `normal = normalize( mix( bumped( normal, bumpH ), normal, max( look.x, look.y ) ) );
         ${d.aniso ? `vec3 rad = vObj - uAxO; rad -= uAxD * dot( rad, uAxD );
@@ -217,8 +217,8 @@ export function makeMaterial(name, body, spreads) {
       .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
         {
           vec3 nW = inverseTransformDirection( geometryNormal, viewMatrix ), rW = inverseTransformDirection( reflect( - geometryViewDir, geometryNormal ), viewMatrix );
-          iblIrradiance += PI * ambient( nW ) * ao * ${d.floor ? '0.' : '1.'};
-          radiance += ambient( rW ) * ao * ${d.floor ? '0.' : '1.'};
+          iblIrradiance += PI * ambient( nW ) * ao;
+          radiance += ambient( rW ) * ao;
           #ifdef USE_CLEARCOAT
             clearcoatRadiance += ambient( rW ) * ao;
           #endif
@@ -226,7 +226,7 @@ export function makeMaterial(name, body, spreads) {
       .replace('#include <opaque_fragment>', `
         ${d.aniso ? `if ( uDisc > .5 ) { float r = length( vObj.xy ), ring = smoothstep( .114, .146, r ) * ( 1. - smoothstep( .150, .167, r ) * .85 );
           outgoingLight += vec3( 1., .045, .006 ) * ring * pow( uHeat, 1.6 ) * ( .75 + .5 * vnoise( vObj * 48. ) ) * .10 * ( 1. - look.x ) * ( 1. - look.y ); }` : ''}
-        ${d.floor ? 'outgoingLight *= smoothstep( 6.9, 4.6, length( vWorld.xy ) );' : 'outgoingLight *= uLit;'}
+        outgoingLight *= uLit;
         if ( uSoft > .5 ) outgoingLight /= 1. + max( outgoingLight.r, max( outgoingLight.g, outgoingLight.b ) );
         #include <opaque_fragment>`);
     if (d.aniso) f = f.replace('vec3 triW;', 'uniform mat3 uBodyRot; vec3 vWorldRad(vec3 r){return uBodyRot*r;} vec3 triW;');
@@ -236,7 +236,6 @@ export function makeMaterial(name, body, spreads) {
 }
 
 function body_(d) {
-  if (d.floor) return 'ao = 1.; look = vec2( 0. );';
   if (d.tire) return `
     vec3 dirt = texture2D( dirtMap, vTuv ).rgb; vec4 paint = texture2D( paintMap, vTuv ); float hgt = texture2D( heightMap, vTuv ).r;
     vec3 fine = tri( 9. ), mid = tri( 2.7 ); float crisp = fine.r, grit = dirt.r * ( crisp * 1.25 + .35 );
@@ -272,7 +271,8 @@ export function lineMaterial(strength) {
   return new THREE.ShaderMaterial({
     uniforms: { ...shared, uStrength: { value: strength } }, transparent: true, depthWrite: false,
     vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4( position, 1. ); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
-    fragmentShader: `varying vec3 vW; uniform vec3 uFront; uniform float uSweep, uStrength, uSoft; ${NOISE}
-      void main(){ float k = lookMask( vW ).y; if ( k < .02 ) discard; gl_FragColor = vec4( vec3( uSoft > .5 ? .72 / 1.72 : .72 ), k * uStrength ); }`,
+    fragmentShader: `varying vec3 vW; uniform vec3 uFront; uniform float uSweep, uStrength, uSoft, uLines; ${NOISE}
+      void main(){ vec2 m = lookMask( vW ); float a = m.y * uStrength, b = ( 1. - m.y ) * uLines * uStrength * mix( .2, .8, m.x ), k = a + b; if ( k < .004 ) discard;   // the wireframe look, or thin lines over the other two
+        float c = mix( .72, mix( .72, .012, m.x ), b / k ); gl_FragColor = vec4( vec3( uSoft > .5 ? c / ( 1. + c ) : c ), k ); }`,
   });
 }
