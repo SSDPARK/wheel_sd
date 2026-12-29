@@ -2,7 +2,7 @@
 
 An interactive 3D front wheel, brake and tire of a BMW E46 M3. Modelled in Blender, running live in three.js.
 
-Open it: https://ssdpark.github.io/e46-m3-wheel/
+Open it: https://ssdpark.github.io/wheel/
 
 - Drag to turn, scroll or pinch to zoom
 - Take it apart with the button or the slider, tap a part for its name
