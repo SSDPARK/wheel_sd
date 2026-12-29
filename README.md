@@ -1,1 +1,17 @@
-# e46-m3-wheel
+# E46 M3 wheel, taken apart
+
+An interactive 3D front wheel, brake and tire of a BMW E46 M3. Modelled in Blender, running live in three.js.
+
+Open it: https://ssdpark.github.io/e46-m3-wheel/
+
+- Drag to turn, scroll or pinch to zoom
+- Take it apart with the button or the slider, tap a part for its name
+- Switch between clay, color and wireframe
+- Spin the wheel and brake it until the disc glows
+- Press F to see how fast your computer draws it
+
+## Rights
+
+The 3D model, textures, sound and page are © 2026 SD Park. All rights reserved: please do not reuse them without permission.
+three.js in `lib/` is under the MIT License, see `lib/LICENSE.txt`.
+This is a personal portfolio piece. Product and brand names belong to their owners, who are not involved in it.

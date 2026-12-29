@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>E46 M3 wheel, taken apart</title>
+<meta name="description" content="BMW E46 M3 front wheel, brake and tire in 3D. Turn it, take it apart, spin it and brake it.">
+<meta property="og:type" content="website"><meta property="og:title" content="E46 M3 wheel, taken apart"><meta property="og:description" content="Turn it, take it apart, spin it and brake it. Modelled in Blender, running live in three.js.">
+<meta property="og:url" content="https://ssdpark.github.io/e46-m3-wheel/"><meta property="og:image" content="https://ssdpark.github.io/e46-m3-wheel/preview.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}</script>
+</head>
+<body>
+<canvas id="view" aria-label="3D wheel. Drag to orbit, scroll or pinch to zoom, tap a part for its name."></canvas>
+<div id="labels" aria-hidden="true"><svg id="leads"></svg></div>
+<h1>SD Park</h1>
+
+<div id="load"><p id="loadText">Loading the wheel</p><div><i id="loadBar"></i></div></div>
+
+<section id="part" hidden aria-live="polite">
+  <button id="partClose" aria-label="Close part details"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  <h2 id="partName"></h2><p id="partSpec"></p><p id="partText"></p>
+</section>
+
+<nav id="chips" aria-label="Parts" hidden></nav>
+
+<section id="bar" hidden aria-label="Controls">
+  <button id="explode" class="main">Take apart</button>
+  <label class="slide"><span>Assembled</span><input id="amount" type="range" min="0" max="1000" value="0" aria-label="How far apart the parts are"><span>Apart</span></label>
+  <div class="seg" role="group" aria-label="Look">
+    <button data-look="clay">Clay</button><button data-look="color" aria-pressed="true">Color</button><button data-look="wire">Wireframe</button>
+  </div>
+  <button id="names" aria-pressed="true">Names</button>
+  <button id="drive">Spin</button>
+  <button id="sound" class="icon" aria-pressed="true" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="on" d="M15.5 9a4 4 0 010 6M18 6.5a7.5 7.5 0 010 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+</section>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>
