@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 
 export const shared = {
+  uZero: { value: 0 },
   uFront: { value: new THREE.Vector3(5, 5, 5) },   // clay edge, wire-on edge, wire-off edge
   uSweep: { value: 1 },                            // 0 while no transition is visible (skips the noise)
   uHeat: { value: 0 },
@@ -53,16 +54,20 @@ export const TABLE = {
 };
 
 const NOISE = /* glsl */`
+uniform int uZero;
 float h31(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
 float vnoise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
   return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),
              mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z);}
-float fbm3(vec3 p){return .5+((vnoise(p)-.5)+.5*(vnoise(p*2.03+7.)-.5)+.25*(vnoise(p*4.1+3.)-.5))*.62;}
-float edgeAt(vec3 p,vec3 d,float rough){return dot(p,d)+(fbm3(p*7.)-.5)*rough+(fbm3(p*60.)-.5)*rough*.35+(vnoise(p*420.)-.5)*rough*.12;}
-vec2 masks(vec3 p){                                   // x = clay, y = wireframe
-  float clay=smoothstep(0.,.035,edgeAt(p,vec3(.44735,-.66323,.6),.22)-uFront.x);
-  float on=smoothstep(0.,.05,edgeAt(p,vec3(.43837,.89879,0.),.22)-uFront.y);
-  float off=smoothstep(0.,.035,edgeAt(p,vec3(0.,0.,1.),.20)-uFront.z);
+// Loops that end at "+ uZero" (always 0) stay loops: Windows would otherwise write them all out, and opening the page took many seconds.
+vec2 masks(vec3 p){                                   // x = clay, y = wireframe. Two layers of soft noise and one fine one roughen the edges.
+  float s=0.;
+  for(int i=0;i<7+uZero;i++){int o=i%3;float q=i<3?7.:60.,h=o==0?1.:o==1?2.03:4.1,a=o==0?.62:o==1?.31:.155,k=o==0?0.:o==1?7.:3.;
+    if(i==6){q=420.;h=1.;k=0.;a=.12;}else if(i>2)a*=.35;
+    s+=(vnoise(p*q*h+k)-.5)*a;}
+  float clay=smoothstep(0.,.035,dot(p,vec3(.44735,-.66323,.6))+s*.22-uFront.x);
+  float on=smoothstep(0.,.05,dot(p,vec3(.43837,.89879,0.))+s*.22-uFront.y);
+  float off=smoothstep(0.,.035,p.z+s*.20-uFront.z);
   return vec2(clay,(1.-on)*off);
 }
 vec2 lookMask(vec3 p){return uSweep>.5?masks(p):vec2(step(uFront.x,-10.),step(10.,uFront.y)*step(uFront.z,-10.));}
@@ -109,19 +114,29 @@ const LIGHTS = src.slice(0, src.indexOf(SPOT)) + src.slice(src.indexOf(SUN), src
     #ifdef USE_CLEARCOAT
       vec2 fc; mat3 mc = ltcFrame( geometryClearcoatNormal, geometryViewDir, material.clearcoatRoughness, fc ); vec3 sc = vec3( 0. );
     #endif
-    for ( int k = 0; k < NUM_RECT_AREA_LIGHTS; k ++ ) {
+    mat3 M[ 5 ]; vec3 A[ 5 ]; int lobes = 2; M[ 0 ] = m0; M[ 1 ] = mD;
+    #ifdef ANISO
+      M[ 2 ] = m1; M[ 3 ] = m2; lobes = 4;
+    #endif
+    #ifdef USE_CLEARCOAT
+      M[ lobes ] = mc; lobes ++;
+    #endif
+    for ( int q = 0; q < 5; q ++ ) A[ q ] = vec3( 0. );
+    for ( int k = 0; k < NUM_RECT_AREA_LIGHTS + uZero; k ++ ) {
       vec3 c = lit[ k ]; if ( max( c.r, c.g ) <= 1e-4 ) continue;
       vec3 o = rectAreaLights[ k ].position - geometryPosition, hw = rectAreaLights[ k ].halfWidth, hh = rectAreaLights[ k ].halfHeight;
-      vec3 a0 = o + hw - hh, a1 = o - hw - hh, a2 = o - hw + hh, a3 = o + hw + hh;
-      s0 += c * ltcSum( m0, a0, a1, a2, a3 );
-      if ( hasD ) dif += c * ltcSum( mD, a0, a1, a2, a3 );
-      #ifdef ANISO
-        s1 += c * ltcSum( m1, a0, a1, a2, a3 ); s2 += c * ltcSum( m2, a0, a1, a2, a3 );
-      #endif
-      #ifdef USE_CLEARCOAT
-        sc += c * ltcSum( mc, a0, a1, a2, a3 );
-      #endif
+      for ( int q = 0; q < lobes + uZero; q ++ ) {
+        if ( q == 1 && ! hasD ) continue;
+        A[ q ] += c * ltcSum( M[ q ], o + hw - hh, o - hw - hh, o - hw + hh, o + hw + hh );
+      }
     }
+    s0 = A[ 0 ]; dif = A[ 1 ];
+    #ifdef ANISO
+      s1 = A[ 2 ]; s2 = A[ 3 ];
+    #endif
+    #ifdef USE_CLEARCOAT
+      sc = A[ lobes - 1 ];
+    #endif
     #define FRES( f ) ( material.specularColorBlended * f.x + ( material.specularF90 - material.specularColorBlended ) * f.y )
     #ifdef ANISO
       reflectedLight.directSpecular += ( s0 * FRES( f0 ) + s1 * FRES( f1 ) + s2 * FRES( f2 ) ) * .3333;
@@ -148,9 +163,12 @@ export function makeMaterial(name, body, spreads) {
   mat.color.setRGB(...d.c);
   if (d.spec) mat.specularIntensity = d.spec;
   if (!d.floor) Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-  mat.customProgramCacheKey = () => name;
+  const own = { uW: { value: new THREE.Vector4(...(d.w ? [d.w[0], d.w[1], d.w[2], d.m > 0 ? 1 : 0] : [0, 0, 0, 0])) }, uTint: { value: new THREE.Vector3(...(d.w?.[3] ?? T0)) }, uBright: { value: new THREE.Vector3(...(d.w?.[4] ?? B0)) },
+    uGrain: { value: d.grain ?? 0 }, uThread: { value: new THREE.Vector2(...(d.thread ?? [0, 0])) }, uAniso: { value: d.aniso ?? 0 }, uTire: { value: d.tire ?? 0 }, uDisc: { value: d.disc ?? 0 } };
+  const family = d.floor ? 'floor' : d.tire ? 'tire' : (d.w ? 'worn' : 'plain') + (d.coat ? '-coat' : '') + (d.aniso ? '-brushed' : '');
+  mat.customProgramCacheKey = () => family; mat.name = family;
   mat.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, shared, body, { rectSpread: { value: spreads } });
+    Object.assign(sh.uniforms, shared, body, own, { rectSpread: { value: spreads } });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec2 aAO; attribute float aGroove; attribute vec2 aUV;
@@ -167,7 +185,7 @@ export function makeMaterial(name, body, spreads) {
         ${d.aniso ? '#define ANISO' : ''}
         varying vec3 vObj, vObjN, vWorld; varying vec2 vAO, vTuv; varying float vGroove;
         uniform vec3 uFront; uniform float uSweep, uHeat, uAmb, uAsm, uLit; uniform vec3 uAxO, uAxD;
-        uniform sampler2D wearMap;
+        uniform sampler2D wearMap; uniform vec4 uW; uniform vec3 uTint, uBright; uniform float uGrain, uAniso, uTire, uDisc; uniform vec2 uThread;
         ${d.tire ? 'uniform sampler2D dirtMap, heightMap, paintMap;' : ''}
         uniform float rectSpread[ ${spreads.length} ];
         ${NOISE}
@@ -188,7 +206,7 @@ export function makeMaterial(name, body, spreads) {
       .replace('#include <normal_fragment_maps>', `normal = normalize( mix( bumped( normal, bumpH ), normal, max( look.x, look.y ) ) );
         ${d.aniso ? `vec3 rad = vObj - uAxO; rad -= uAxD * dot( rad, uAxD );
         vec3 brush = normalize( ( viewMatrix * vec4( normalize( vWorldRad( rad ) ), 0. ) ).xyz + 1e-6 );
-        brush = ( brush - normal * dot( brush, normal ) ) * ${d.aniso.toFixed(3)} * ( 1. - look.x ) * ( 1. - look.y );` : ''}`)
+        brush = ( brush - normal * dot( brush, normal ) ) * uAniso * ( 1. - look.x ) * ( 1. - look.y );` : ''}`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
         #ifdef USE_CLEARCOAT
           material.clearcoat *= ( 1. - look.x ) * ( 1. - look.y );
@@ -206,7 +224,7 @@ export function makeMaterial(name, body, spreads) {
           #endif
         }`)
       .replace('#include <opaque_fragment>', `
-        ${d.disc ? `{ float r = length( vObj.xy ), ring = smoothstep( .114, .146, r ) * ( 1. - smoothstep( .150, .167, r ) * .85 );
+        ${d.aniso ? `if ( uDisc > .5 ) { float r = length( vObj.xy ), ring = smoothstep( .114, .146, r ) * ( 1. - smoothstep( .150, .167, r ) * .85 );
           outgoingLight += vec3( 1., .045, .006 ) * ring * pow( uHeat, 1.6 ) * ( .75 + .5 * vnoise( vObj * 48. ) ) * .10 * ( 1. - look.x ) * ( 1. - look.y ); }` : ''}
         ${d.floor ? 'outgoingLight *= smoothstep( 6.9, 4.6, length( vWorld.xy ) );' : 'outgoingLight *= uLit;'}
         if ( uSoft > .5 ) outgoingLight /= 1. + max( outgoingLight.r, max( outgoingLight.g, outgoingLight.b ) );
@@ -222,31 +240,32 @@ function body_(d) {
   if (d.tire) return `
     vec3 dirt = texture2D( dirtMap, vTuv ).rgb; vec4 paint = texture2D( paintMap, vTuv ); float hgt = texture2D( heightMap, vTuv ).r;
     vec3 fine = tri( 9. ), mid = tri( 2.7 ); float crisp = fine.r, grit = dirt.r * ( crisp * 1.25 + .35 );
-    ${d.tire === 1 ? `diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .3, .292, .28 ), clamp( grit * .11 * ( ( 1. - vGroove ) * .8 + .2 ), 0., 1. ) );
-    diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .022, .0218, .0215 ), vGroove * .5 );
-    diffuseColor.rgb = mix( diffuseColor.rgb, pow( paint.rgb, vec3( 2.2 ) ), paint.a * ( 1. - vGroove ) );
-    diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .55, .53, .5 ), dirt.b * .85 );
-    rAdd = dirt.b * .3 - .1 * vGroove + crisp * .09 + grit * .24 + dirt.g * .36 + .26 - roughness;`
-    : `diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .3, .292, .28 ), clamp( grit * ${d.tire === 2 ? '.12' : '.04'}, 0., 1. ) );
-    diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .55, .53, .5 ), dirt.b * ${d.tire === 2 ? '.8' : '.7'} );
-    rAdd = dirt.b * .3 + crisp * .09 + grit * .24 + dirt.g * .32 + ${d.tire === 2 ? '.26' : '.6'} - roughness;`}
+    if ( uTire < 1.5 ) {                                 // tread and sidewall
+      diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .3, .292, .28 ), clamp( grit * .11 * ( ( 1. - vGroove ) * .8 + .2 ), 0., 1. ) );
+      diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .022, .0218, .0215 ), vGroove * .5 );
+      diffuseColor.rgb = mix( diffuseColor.rgb, pow( paint.rgb, vec3( 2.2 ) ), paint.a * ( 1. - vGroove ) );
+      diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .55, .53, .5 ), dirt.b * .85 );
+      rAdd = dirt.b * .3 - .1 * vGroove + crisp * .09 + grit * .24 + dirt.g * .36 + .26 - roughness;
+    } else {                                             // 2 = letters, 3 = velvet
+      bool letter = uTire < 2.5;
+      diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .3, .292, .28 ), clamp( grit * ( letter ? .12 : .04 ), 0., 1. ) );
+      diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .55, .53, .5 ), dirt.b * ( letter ? .8 : .7 ) );
+      rAdd = dirt.b * .3 + crisp * .09 + grit * .24 + dirt.g * .32 + ( letter ? .26 : .6 ) - roughness;
+    }
     float near = 1. - smoothstep( .0006, .0022, fwidth( vObj.x ) + fwidth( vObj.y ) + fwidth( vObj.z ) );
     bumpH = ( hgt * .42 + grit * .006 + ( crisp * .035 + mid.r * .05 ) * near ) * .001;`;
-  if (d.w) {
-    const [dust, scratch, rough, tint, bright] = d.w, n = x => x.toFixed(4);
-    return `
+  if (d.w) return `                                      // uW = dust, scratches, roughness, metal
     vec3 fine = tri( 8.3 ), wide = tri( 2.1 );
     float cloud = smoothstep( .36, .70, wide.b ), nook = smoothstep( .62, .22, vAO.x ), film = ( cloud * .45 + .55 ) * ( fine.r * .8 + .2 );
-    float dirtA = clamp( film * ${n(dust)} + nook * ( fine.r * ${n(dust * 1.6)} + ${n(dust * 1.2)} ), 0., 1. ), lines = fine.g, smudge = smoothstep( .30, .74, fine.b );
-    diffuseColor.rgb = mix( diffuseColor.rgb, ${v3(tint)}, dirtA );
-    diffuseColor.rgb = mix( diffuseColor.rgb, ${v3(bright)}, lines * ${n(scratch * .4)} );
-    rAdd = ( smudge - .30 ) * ${n(rough)} + dirtA * .9 + lines * ${n(scratch * .22)}; cAdd = smudge * ${n(rough * .55)} + dirtA * .55 + lines * ${n(scratch * .28)};
-    ${d.m > 0 ? 'mMul = 1. - dirtA;' : ''}`;
-  }
+    float dirtA = clamp( film * uW.x + nook * ( fine.r * uW.x * 1.6 + uW.x * 1.2 ), 0., 1. ), lines = fine.g, smudge = smoothstep( .30, .74, fine.b );
+    diffuseColor.rgb = mix( diffuseColor.rgb, uTint, dirtA );
+    diffuseColor.rgb = mix( diffuseColor.rgb, uBright, lines * uW.y * .4 );
+    rAdd = ( smudge - .30 ) * uW.z + dirtA * .9 + lines * uW.y * .22; cAdd = smudge * uW.z * .55 + dirtA * .55 + lines * uW.y * .28;
+    mMul = 1. - dirtA * uW.w;`;
   return `
     vec3 fine = tri( 7. ), wide = tri( 2.3 ); rAdd = ( wide.b - .5 ) * .14;
-    ${d.grain ? `diffuseColor.rgb *= 1. + ( fine.r - .4 ) * ${d.grain.toFixed(2)}; bumpH = fine.r * .00012 * ( 1. - smoothstep( .0006, .0022, fwidth( vObj.x ) + fwidth( vObj.y ) + fwidth( vObj.z ) ) );` : ''}
-    ${d.thread ? `{ float ax = dot( vObj - uAxO, uAxD ) * ${d.thread[0].toFixed(1)}; bumpH += sin( ax ) * ${(d.thread[1] / 2).toFixed(8)} * ( 1. - smoothstep( .6, 2., fwidth( ax ) ) ); }` : ''}`;
+    diffuseColor.rgb *= 1. + ( fine.r - .4 ) * uGrain; if ( uGrain > 0. ) bumpH = fine.r * .00012 * ( 1. - smoothstep( .0006, .0022, fwidth( vObj.x ) + fwidth( vObj.y ) + fwidth( vObj.z ) ) );
+    float ax = dot( vObj - uAxO, uAxD ) * uThread.x; bumpH += sin( ax ) * uThread.y * .5 * ( 1. - smoothstep( .6, 2., fwidth( ax ) ) );`;
 }
 
 export function lineMaterial(strength) {
