@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { shared } from './shading.js';
 import { makeFloor } from './floor.js';
-import { unpack, unpackLight, build } from './model.js';
+import { inflate, unpack, unpackLight, build } from './model.js';
 
 const $ = id => document.getElementById(id), clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), lerp = (a, b, t) => a + (b - a) * t;
 const smooth = x => (x = clamp(x)) * x * (3 - 2 * x), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -39,12 +39,20 @@ async function packed(name) {                          // base64 rows, 120000 ch
   const rows = JSON.parse(new TextDecoder().decode(await bytes(name))), parts = rows.map(r => { const t = atob(r), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; });
   const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out;
 }
-const inflate = async b => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
 
 const canvas = $('view');
-let renderer;
-try { renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); }
-catch { $('loadText').textContent = 'This browser cannot show 3D. Try a current version of Chrome, Edge or Safari.'; throw new Error('no WebGL'); }
+const stop = (cause, detail) => { window.wheelFallback(cause, detail); throw new Error('no live 3D: ' + cause); };
+let renderer, halted = false;
+{
+  let why = ''; canvas.addEventListener('webglcontextcreationerror', e => { why = e.statusMessage; });
+  const ask = o => canvas.getContext('webgl2', { alpha: true, depth: true, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false, ...o });
+  const gl = ask({ powerPreference: 'high-performance' }) || ask({});   // some laptops refuse the first
+  if (!gl) stop(document.createElement('canvas').getContext('webgl') ? 'driver' : 'gpu', why);
+  if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) stop('driver', 'no float targets');
+  renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: false });
+  renderer.debug.onShaderError = (g, program, a, b) => { const text = [g.getProgramInfoLog(program), g.getShaderInfoLog(a), g.getShaderInfoLog(b)].filter(Boolean).join(' ') || 'no reason given'; console.error(text); setTimeout(() => { if (!g.isContextLost()) { halted = true; window.wheelFallback('driver', text); } }, 1500); };   // a graphics reset looks like this too, and may recover
+  let gone; canvas.addEventListener('webglcontextlost', () => { gone = setTimeout(() => { halted = true; window.wheelFallback('driver', 'graphics reset'); }, 5000); }); canvas.addEventListener('webglcontextrestored', () => clearTimeout(gone));
+}
 
 // Laptop and phone graphics start in the light mode at once; the measuring further down lifts it again if there is room.
 const GPU = (() => { const g = renderer.getContext(), e = g.getExtension('WEBGL_debug_renderer_info'); return String(g.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : g.RENDERER)); })();
@@ -56,10 +64,10 @@ async function image(name, repeat = false, most = 16) {
   t.anisotropy = Math.min(phone || weak ? 4 : 16, most, renderer.capabilities.getMaxAnisotropy()); t.wrapS = THREE.RepeatWrapping; if (repeat) t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; return t;
 }
 
-try { await start(); } catch (e) { console.error(e); $('loadText').textContent = 'The wheel could not be loaded. Reload the page to try again.'; }
+start().catch(e => { console.error(e); if (!halted) { halted = true; window.wheelFallback(/^\S+ \d+$|fetch|network/i.test(e.message) ? 'load' : 'driver', e.message); } });
 
 async function start() {
-  const [bin, dirt, height, paint, wear, lut, light] = await Promise.all([packed('wheel.json'), image('tire_dirt.webp'), image('tire_height.png'), image('tire_paint.png'), image('wear.webp', true, 4), packed('tone.json').then(inflate), packed('lod.json').then(unpackLight)]);
+  const [bin, dirt, height, paint, wear, lut, light] = await Promise.all([packed('wheel.json'), image('tire_dirt.webp'), image('tire_height.png'), image('tire_paint.png'), image('wear.webp', true, 4), packed('tone.json').then(inflate).then(b => new Uint8Array(b)), packed('lod.json').then(unpackLight)]);
   $('loadText').textContent = 'Building the scene'; await new Promise(r => setTimeout(r, 30));
   Object.assign(shared.dirtMap, { value: dirt }); shared.heightMap.value = height; shared.paintMap.value = paint; shared.wearMap.value = wear;
   const js = await unpack(bin), FILM = js.get(js.film), ENERGY = js.get(js.energy), NL = js.lights.length;
@@ -91,8 +99,9 @@ async function start() {
   // ---------------------------------------------------------------- picture: many jittered passes are averaged, then Blender's AgX look is applied
   const rgba = new Uint8Array(48 ** 3 * 4); for (let i = 0; i < 48 ** 3; i++) { rgba.set(lut.subarray(i * 3, i * 3 + 3), i * 4); rgba[i * 4 + 3] = 255; }
   const lutTex = new THREE.Data3DTexture(rgba, 48, 48, 48); lutTex.minFilter = lutTex.magFilter = THREE.LinearFilter; lutTex.needsUpdate = true;
-  const target = samples => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples, depthBuffer: samples > 0 });
-  const full = { s: target(4), a: target(0) }, low = { s: target(4), a: target(0) }; let rt = full;   // low is only for movement on slow computers; a still picture always uses full
+  const most = (g => Math.max(0, ...(g.getInternalformatParameter(g.RENDERBUFFER, g.RGBA16F, g.SAMPLES) || [])))(renderer.getContext());   // some older graphics smooth fewer edges, or none, at this colour depth
+  const target = scene3d => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: scene3d ? Math.min(4, most) : 0, depthBuffer: scene3d });
+  const full = { s: target(true), a: target(false) }, low = { s: target(true), a: target(false) }; let rt = full;   // low is only for movement on slow computers; a still picture always uses full
   const quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)));
   quad.frustumCulled = false; const quadScene = new THREE.Scene(), quadCam = new THREE.Camera(); quadScene.add(quad);
   const vs = 'varying vec2 u; void main(){ u = position.xy * .5 + .5; gl_Position = vec4( position.xy, 0., 1. ); }';
@@ -326,7 +335,7 @@ async function start() {
   // ---------------------------------------------------------------- loop
   let last = performance.now(), upTo = phone ? 48 : 160;
   function step(now) {
-    const raw = Math.max(0, (now - last) / 1000); last = now; tick(Math.min(raw, .1), raw); requestAnimationFrame(step);
+    const raw = Math.max(0, (now - last) / 1000); last = now; if (halted) return; tick(Math.min(raw, .1), raw); requestAnimationFrame(step);
   }
   function tune(m) {                                     // m = seconds per picture while moving
     cool = Math.max(0, cool - 1); if (m > .024) {
@@ -370,6 +379,7 @@ async function start() {
   $('bar').hidden = false; buttons(); resize(); { const f = framing(false); camera.position.copy(f.p); controls.target.copy(f.c); lift = liftTo; controls.update(); } controls.autoRotate = !calm && !weak;
   $('loadText').textContent = 'Preparing the materials';
   { camera.aspect = W / H; camera.updateProjectionMatrix(); pose(0); renderer.setRenderTarget(full.s); const t0 = performance.now(); await renderer.compileAsync(scene, camera).catch(() => {}); renderer.setRenderTarget(null); window.wheelPrepared = performance.now() - t0; }
+  window.wheelStarted = true; if (halted) return;
   $('load').remove(); setTimeout(() => { if (st.look === 'color') hint('color'); }, 1200); snd.file = bytes('sound.mp3'); snd.file.catch(() => { snd.file = null; }); last = performance.now();
   
   window.wheel = { set first(v) { first = v; }, st, explode, setLook, select, drive, tick, controls, camera, units, renderer, setK: k => { K = limit = k; }, tune, get K() { return K; }, get q() { return { K, lean, scale: +scale.toFixed(3), rt: rt === low ? 'low' : 'full', size: [rt.s.width, rt.s.height], canvas: [canvas.width, canvas.height], idle, count, stuck, auto: controls.autoRotate }; }, get count() { return count; } };

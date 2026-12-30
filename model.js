@@ -2,9 +2,11 @@
 import * as THREE from 'three';
 import { makeMaterial, lineMaterial } from './shading.js';
 
+// zlib data to an ArrayBuffer; legacy.js brings its own unpacker for browsers without one
+export const inflate = async b => globalThis.wheelInflate ? globalThis.wheelInflate(b).buffer : new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+
 export async function unpack(bytes) {
-  const s = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
-  const buf = await new Response(s).arrayBuffer(), n = new Uint32Array(buf, 0, 1)[0];
+  const buf = await inflate(bytes), n = new Uint32Array(buf, 0, 1)[0];
   const js = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))), base = 4 + n;
   js.get = i => {                                   // byte planes -> values -> undo differences
     const a = js.arrays[i], N = a.n * a.c, u = new Uint8Array(buf, base + a.o, N * a.b), v = new Uint32Array(N);
@@ -21,7 +23,7 @@ export async function unpack(bytes) {
 }
 
 export async function unpackLight(bytes) {             // data/lod.json: fewer triangles, same points
-  const buf = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer(), n = new Uint32Array(buf, 0, 1)[0], len = new Uint32Array(buf, 4, n), total = len.reduce((a, b) => a + b, 0), u = new Uint8Array(buf, 4 + n * 4); let k = 0;
+  const buf = await inflate(bytes), n = new Uint32Array(buf, 0, 1)[0], len = new Uint32Array(buf, 4, n), total = len.reduce((a, b) => a + b, 0), u = new Uint8Array(buf, 4 + n * 4); let k = 0;
   return [...len].map(l => { const out = new Uint32Array(l); let p = 0; for (let i = 0; i < l; i++, k++) { const z = u[k] | u[k + total] << 8 | u[k + 2 * total] << 16; p += (z >>> 1) ^ -(z & 1); out[i] = p; } return out; });
 }
 

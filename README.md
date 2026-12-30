@@ -10,8 +10,10 @@ Open it: https://ssdpark.github.io/wheel_sd/
 - Spin the wheel and brake it until the disc glows
 - Press F to see how fast your computer draws it
 
+Browsers without `importmap` get `legacy.js`, the same program made from these files with esbuild. Computers that cannot draw 3D get two photos and a hint (`fallback.js`).
+
 ## Rights
 
 The 3D model, textures, sound and page are © 2026 SD Park. All rights reserved: please do not reuse them without permission.
-three.js in `lib/` is under the MIT License, see `lib/LICENSE.txt`.
+three.js in `lib/` and fflate in `legacy.js` are under the MIT License, see `lib/LICENSE.txt`.
 This is a personal portfolio piece. Product and brand names belong to their owners, who are not involved in it.
